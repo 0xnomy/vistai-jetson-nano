@@ -7,7 +7,7 @@
 
 **An edge-optimized medical imaging system for automated bone tumor classification and segmentation from X-ray images, with LLM-powered analysis and clinical report generation.**
 
-**Authors:** Muhammad Adeel | Nauman Ali Murad  
+**Authors:** @adeelkh21 | @0xnomy
 
 ---
 
