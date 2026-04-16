@@ -1,0 +1,865 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="VistAI - Bone Tumor X-Ray Detection with AI" />
+    <title>VistAI – Knowledge Distilled AI for Medical Imaging</title>
+
+    <!-- Tailwind CSS from CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="/custom.css" />
+
+    <style>
+        /* Tailwind config overrides */
+        :root {
+            color-scheme: dark;
+        }
+
+        body {
+            @apply bg-slate-950 text-slate-100;
+        }
+    </style>
+
+    <!-- Config and Services - MUST load FIRST and SYNCHRONOUSLY (before Alpine parses x-data) -->
+    <script src="/config.js"></script>
+    <script src="/groq-service.js"></script>
+    <script src="/app.js"></script>
+
+    <!-- Alpine.js loads LAST with defer (so createAppComponent is defined before Alpine initializes) -->
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.13.x/dist/cdn.min.js"></script>
+
+    <!-- Manual Alpine initialization after it loads -->
+    <script>
+        // Simple vanilla JS modal toggle - works even if Alpine fails!
+        window.toggleModal = (show) => {
+            const modal = document.getElementById('patient-modal');
+            if (!modal) return;
+
+            if (show) {
+                modal.style.display = 'block';
+                console.log('✅ Modal showing');
+            } else {
+                modal.style.display = 'none';
+                console.log('✅ Modal hidden');
+            }
+        };
+
+        // DON'T call Alpine.init() - let Alpine auto-initialize
+        // Just ensure the component function is available
+        window.addEventListener('load', () => {
+            setTimeout(() => {
+                if (!window.Alpine) {
+                    console.error('❌ Alpine.js still not loaded after page load!');
+                    return;
+                }
+                console.log('✅ Alpine.js is loaded (v' + window.Alpine.version + ')');
+                console.log('✅ All components should now be reactive');
+            }, 100);
+        });
+    </script>
+</head>
+
+<body class="min-h-screen flex flex-col" x-data="createAppComponent()" @keydown.escape="showPatientModal = false">
+    <!-- Alpine.js Initialization Test -->
+    <script>
+        console.log('🔍 Checking Alpine.js status...');
+        window.alpineReady = false;
+
+        // Check if Alpine is already loaded
+        if (window.Alpine) {
+            console.log('✅ Alpine.js object found!');
+            window.alpineReady = true;
+        }
+
+        document.addEventListener('alpine:initialized', () => {
+            console.log('✅ Alpine.js successfully initialized!');
+            window.alpineReady = true;
+        });
+
+        // Fallback check every 1 second
+        let checkCount = 0;
+        const checkInterval = setInterval(() => {
+            checkCount++;
+            if (window.Alpine) {
+                console.log('✅ Alpine.js detected:', window.Alpine.version || 'unknown version');
+                clearInterval(checkInterval);
+                window.alpineReady = true;
+            } else if (checkCount > 10) {
+                console.error('❌ ALPINE.JS FAILED TO LOAD! - CDN may be down or network error');
+                console.error('   Check Network tab in DevTools for failed requests');
+                clearInterval(checkInterval);
+            }
+        }, 1000);
+    </script>
+
+    <!-- Global Sticky Navbar -->
+    <nav class="sticky top-0 z-40 h-14 bg-slate-900 border-b border-slate-800 flex items-center px-4 sm:px-6">
+        <div class="w-full max-w-7xl mx-auto flex items-center justify-between">
+            <!-- Logo -->
+            <div class="flex items-center">
+                <span class="font-bold text-lg text-white">VistAI</span>
+            </div>
+
+            <!-- Nav Tabs -->
+            <div class="flex items-center gap-1 ml-auto">
+                <button @click="step = 'landing'"
+                    :class="step === 'landing' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'"
+                    class="px-4 py-2 rounded-lg text-sm font-medium transition-colors">
+                    Home
+                </button>
+                <template x-if="analysisResult">
+                    <button @click="step = 'results'"
+                        :class="step === 'results' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'"
+                        class="px-4 py-2 rounded-lg text-sm font-medium transition-colors">
+                        Results
+                    </button>
+                </template>
+                <template x-if="analysisResult">
+                    <button @click="step = 'chat'"
+                        :class="step === 'chat' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'"
+                        class="px-4 py-2 rounded-lg text-sm font-medium transition-colors">
+                        Chat
+                    </button>
+                </template>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Container -->
+    <div class="flex-1 flex items-start justify-center pt-6 pb-8 px-4 overflow-auto">
+        <!-- LANDING PAGE -->
+        <div x-show="step === 'landing'" class="w-full max-w-4xl">
+            <div class="flex flex-col items-center text-center">
+                <!-- Hero Icon -->
+                <div class="mb-6">
+                    <div class="relative w-16 h-16 mx-auto">
+                        <div class="absolute inset-0 bg-blue-500/20 blur-2xl rounded-full"></div>
+                        <div
+                            class="relative w-full h-full rounded-2xl bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center shadow-lg shadow-blue-500/30">
+                            <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                            </svg>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Headline -->
+                <h1 class="text-4xl sm:text-5xl font-bold tracking-tight leading-tight mb-3">
+                    VistAI
+                    <br />
+                    <span class="gradient-text">Bone Tumor Analysis & Diagnosis</span>
+                </h1>
+
+                <!-- Subtitle -->
+                <p class="mt-4 text-lg text-slate-400 max-w-2xl leading-relaxed">
+                    AI-powered platform for bone tumor classification, segmentation, and intelligent reporting using
+                    knowledge-distilled deep learning.
+                </p>
+
+                <!-- CTA Button -->
+                <button @click="step = 'upload'" class="button-primary mt-8 flex items-center gap-2">
+                    <span>Start Analysis</span>
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M13 7l5 5m0 0l-5 5m5-5H6"></path>
+                    </svg>
+                </button>
+
+                <!-- Features Grid -->
+                <div class="grid sm:grid-cols-3 gap-6 mt-16 w-full">
+                    <div class="card">
+                        <div class="card-body">
+                            <svg class="w-6 h-6 text-blue-400 mb-3" fill="none" stroke="currentColor"
+                                viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9 5a4 4 0 100-8 4 4 0 000 8z">
+                                </path>
+                            </svg>
+                            <h3 class="font-semibold text-white text-sm mb-1">Multi-Class Classification</h3>
+                            <p class="text-xs text-slate-400">9 tumor types with confidence scoring and malignancy
+                                detection</p>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-body">
+                            <svg class="w-6 h-6 text-blue-400 mb-3" fill="none" stroke="currentColor"
+                                viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01">
+                                </path>
+                            </svg>
+                            <h3 class="font-semibold text-white text-sm mb-1">Semantic Segmentation</h3>
+                            <p class="text-xs text-slate-400">Pixel-level tumor boundary detection with attention maps
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-body">
+                            <svg class="w-6 h-6 text-blue-400 mb-3" fill="none" stroke="currentColor"
+                                viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M12 6V4m6 2a8 8 0 11-16 0 8 8 0 0116 0zm-7 9h2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2z">
+                                </path>
+                            </svg>
+                            <h3 class="font-semibold text-white text-sm mb-1">Intelligent Reporting</h3>
+                            <p class="text-xs text-slate-400">AI medical assistant with professional report generation
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Disclaimer -->
+                <div
+                    class="mt-12 flex items-start gap-3 p-4 rounded-lg bg-amber-950/30 border border-amber-900/40 text-left max-w-2xl">
+                    <svg class="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20">
+                        <path fill-rule="evenodd"
+                            d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z"
+                            clip-rule="evenodd"></path>
+                    </svg>
+                    <p class="text-xs text-amber-200/80 leading-relaxed">
+                        <strong class="text-amber-300">Medical Disclaimer:</strong> This system is designed for research
+                        and educational purposes. AI predictions do not constitute medical diagnosis. Always consult
+                        qualified healthcare professionals for clinical decisions.
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- UPLOAD PAGE -->
+        <div x-show="step === 'upload'" class="w-full max-w-2xl">
+
+            <div class="text-center mb-8">
+                <h2 class="text-3xl font-bold text-white mb-2">Upload X-Ray Image</h2>
+                <p class="text-slate-400">Upload a bone X-ray image for AI-powered tumor analysis</p>
+            </div>
+
+            <!-- Upload Area -->
+            <div class="dropzone" @dragover.prevent="$el.classList.add('drag-active')"
+                @dragleave.prevent="$el.classList.remove('drag-active')"
+                @drop.prevent="$el.classList.remove('drag-active'); handleFileUpload($event.dataTransfer.files[0])"
+                :class="{ 'drag-active': false }">
+                <template x-if="!imageUrl">
+                    <div class="flex flex-col items-center gap-4">
+                        <div class="p-4 rounded-full bg-slate-700">
+                            <svg class="dropzone-icon w-8 h-8 text-slate-400" fill="none" stroke="currentColor"
+                                viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M12 4v16m8-8H4"></path>
+                            </svg>
+                        </div>
+                        <div>
+                            <p class="text-lg font-semibold text-slate-200">Upload X-Ray Image</p>
+                            <p class="mt-1 text-sm text-slate-400">Drag & drop or click to browse • PNG, JPG up to 20 MB
+                            </p>
+                        </div>
+                        <input type="file" x-ref="fileInput" @change="
+                                const file = $event.target.files?.[0];
+                                if (file) {
+                                    handleFileUpload(file);
+                                    $refs.fileInput.value = '';
+                                }
+                            " accept="image/png,image/jpeg,image/jpg,image/webp" class="hidden" />
+                        <button @click="$refs.fileInput.click()" class="mt-2 button-secondary">Browse Files</button>
+                    </div>
+                </template>
+
+                <template x-if="imageUrl">
+                    <div class="relative rounded-xl overflow-hidden bg-black/40">
+                        <button @click="imageUrl = null; error = null"
+                            class="absolute top-3 right-3 z-10 p-1.5 rounded-full bg-white/90 hover:bg-white shadow-md transition">
+                            <svg class="w-4 h-4 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M6 18L18 6M6 6l12 12"></path>
+                            </svg>
+                        </button>
+                        <div class="relative aspect-square max-h-96 flex items-center justify-center bg-gray-900">
+                            <img :src="imageUrl" alt="X-ray preview" class="max-w-full max-h-full object-contain" />
+                            <template x-if="loading">
+                                <div
+                                    class="absolute inset-0 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+                                    <div class="flex items-center gap-3 text-white">
+                                        <svg class="w-6 h-6 animate-spin" fill="none" stroke="currentColor"
+                                            viewBox="0 0 24 24">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.581 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15">
+                                            </path>
+                                        </svg>
+                                        <span class="font-medium">Uploading…</span>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+            </div>
+
+            <!-- Error Message -->
+            <template x-if="error">
+                <div class="mt-6 p-4 rounded-lg bg-red-900/30 border-2 border-red-500/60 bg-red-500/10">
+                    <p class="text-sm text-red-200 font-medium whitespace-pre-wrap" x-text="error"></p>
+                </div>
+            </template>
+        </div>
+
+        <!-- INTENT SELECTOR PAGE -->
+        <div x-show="step === 'intent'" class="w-full max-w-2xl">
+
+            <!-- Preview Thumbnail -->
+            <template x-if="imageUrl">
+                <div class="flex justify-center mb-8">
+                    <div class="w-32 h-32 rounded-2xl overflow-hidden border-2 border-slate-700 shadow-sm bg-slate-900">
+                        <img :src="imageUrl" alt="Uploaded" class="w-full h-full object-contain" />
+                    </div>
+                </div>
+            </template>
+
+            <div class="text-center mb-8">
+                <h2 class="text-2xl font-bold text-slate-100">What would you like to do with this X-ray?</h2>
+                <p class="text-slate-400 mt-1">Choose an analysis type</p>
+            </div>
+
+            <template x-if="error">
+                <div class="mb-4 p-4 rounded-lg bg-red-900/20 border border-red-700/50">
+                    <p class="text-sm text-red-300" x-text="error"></p>
+                </div>
+            </template>
+
+            <!-- Options -->
+            <div class="space-y-3">
+                <!-- Full Analysis -->
+                <button @click="selectIntent('full')"
+                    class="w-full flex items-center gap-4 p-5 rounded-2xl border border-slate-700 bg-slate-800 hover:border-blue-500 hover:shadow-lg hover:shadow-blue-500/10 transition-all duration-200 text-left group">
+                    <div
+                        class="w-12 h-12 rounded-xl bg-blue-900/30 flex items-center justify-center group-hover:bg-blue-900/50 transition-colors">
+                        <svg class="w-6 h-6 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                    </div>
+                    <div class="flex-1">
+                        <p class="font-semibold text-slate-100 flex items-center gap-2">
+                            Full Diagnostic Analysis
+                            <span
+                                class="text-xs font-bold px-2 py-1 rounded-full bg-blue-500/30 text-blue-400 border border-blue-500/50">Recommended</span>
+                        </p>
+                        <p class="text-sm text-slate-400">Classification + Segmentation + Grad-CAM</p>
+                    </div>
+                </button>
+
+                <!-- Classification Only -->
+                <button @click="selectIntent('classification')"
+                    class="w-full flex items-center gap-4 p-5 rounded-2xl border border-slate-700 bg-slate-800 hover:border-blue-500 hover:shadow-lg hover:shadow-blue-500/10 transition-all duration-200 text-left group">
+                    <div
+                        class="w-12 h-12 rounded-xl bg-blue-900/30 flex items-center justify-center group-hover:bg-blue-900/50 transition-colors">
+                        <svg class="w-6 h-6 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M9 12l2 2 4-4m7-4a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                    </div>
+                    <div class="flex-1">
+                        <p class="font-semibold text-slate-100">Classification Only</p>
+                        <p class="text-sm text-slate-400">Identify tumor type and confidence</p>
+                    </div>
+                </button>
+
+                <!-- Segmentation Only -->
+                <button @click="selectIntent('segmentation')"
+                    class="w-full flex items-center gap-4 p-5 rounded-2xl border border-slate-700 bg-slate-800 hover:border-blue-500 hover:shadow-lg hover:shadow-blue-500/10 transition-all duration-200 text-left group">
+                    <div
+                        class="w-12 h-12 rounded-xl bg-blue-900/30 flex items-center justify-center group-hover:bg-blue-900/50 transition-colors">
+                        <svg class="w-6 h-6 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01">
+                            </path>
+                        </svg>
+                    </div>
+                    <div class="flex-1">
+                        <p class="font-semibold text-slate-100">Segmentation Only</p>
+                        <p class="text-sm text-slate-400">Locate tumor region in the X-ray</p>
+                    </div>
+                </button>
+            </div>
+        </div>
+
+        <!-- ANALYZING PAGE -->
+        <div x-show="step === 'analyzing'" class="w-full flex flex-col items-center justify-center">
+            <div class="text-center">
+                <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-blue-500/20 mb-6">
+                    <svg class="w-8 h-8 text-blue-400 animate-spin" fill="none" stroke="currentColor"
+                        viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.581 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15">
+                        </path>
+                    </svg>
+                </div>
+                <h2 class="text-2xl font-bold text-slate-100 mb-2">Analyzing X-Ray</h2>
+                <p class="text-slate-400">Running AI models <span x-text="`(${intent})`"></span>...</p>
+                <div class="mt-6 max-w-sm">
+                    <div class="h-1 bg-slate-700 rounded-full overflow-hidden">
+                        <div class="h-full bg-gradient-to-r from-blue-500 to-cyan-500 animate-pulse-slow"
+                            style="animation: shimmer 2s infinite"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- RESULTS PAGE -->
+        <div x-show="step === 'results'" class="w-full max-w-7xl mx-auto px-2 sm:px-4">
+            <!-- Header -->
+            <div class="flex items-center justify-between mb-6 flex-wrap gap-4">
+                <div>
+                    <h2 class="text-3xl font-bold tracking-tight text-slate-50 mb-1">Analysis Results</h2>
+                    <p class="text-sm text-slate-400">AI-powered bone tumor analysis</p>
+                </div>
+                <div class="flex items-center gap-2 flex-shrink-0">
+                    <button @click="step = 'chat'" class="button-primary">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M8 12h.01M12 12h.01M16 12h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        Chat
+                    </button>
+                    <button onclick="window.toggleModal(true)" class="button-secondary"
+                        title="Click to open patient info modal and generate report">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z">
+                            </path>
+                        </svg>
+                        Report
+                    </button>
+                    <button @click="resetAll()" class="button-secondary">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.581 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15">
+                            </path>
+                        </svg>
+                        Reset
+                    </button>
+                </div>
+            </div>
+
+            <!-- Error Display -->
+            <template x-if="error">
+                <div class="mb-6 p-4 rounded-lg bg-red-900/20 border border-red-700/50">
+                    <p class="text-sm text-red-300" x-text="error"></p>
+                </div>
+            </template>
+
+            <!-- Results Grid -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
+                <!-- CLASSIFICATION PANEL -->
+                <template x-if="analysisResult && analysisResult.classification">
+                    <div class="bg-slate-900 border border-slate-700/60 rounded-2xl overflow-hidden">
+                        <div class="p-5 border-b border-slate-800">
+                            <h3 class="text-lg font-semibold tracking-tight text-slate-50">Tumor Classification</h3>
+                            <template x-if="analysisResult.classification">
+                                <div class="flex items-center gap-2 mt-2">
+                                    <span
+                                        :class="`badge ${getMalignancyColor(analysisResult.classification.malignancy)}`"
+                                        x-text="analysisResult.classification.malignancy"></span>
+                                </div>
+                            </template>
+                        </div>
+
+                        <div class="p-5 border-b border-slate-800">
+                            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3 mt-1">Primary
+                                Diagnosis</p>
+                            <p class="text-3xl font-bold tracking-tight text-slate-50 capitalize leading-tight"
+                                x-text="analysisResult.classification.top_class"></p>
+
+                            <div class="mt-2 flex items-center gap-3">
+                                <div class="flex-1 h-1.5 bg-slate-700 rounded-full overflow-hidden">
+                                    <div class="progress-fill"
+                                        :style="getConfidenceFillStyle(analysisResult.classification.confidence)"></div>
+                                </div>
+                                <span class="text-xl font-bold text-blue-400 tabular-nums"
+                                    x-text="`${formatConfidence(analysisResult.classification.confidence)}%`"></span>
+                            </div>
+                        </div>
+
+                        <div class="p-5 border-b border-slate-800">
+                            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3 mt-1">
+                                Differential Diagnosis</p>
+                            <div class="space-y-1">
+                                <template x-for="(item, i) in analysisResult.classification.top5" :key="i">
+                                    <div class="py-3 px-0 border-b border-slate-800 last:border-b-0">
+                                        <div class="flex items-center gap-3 mb-1">
+                                            <span class="text-xs font-medium text-slate-600 w-4" x-text="i + 1"></span>
+                                            <span class="text-sm font-medium text-slate-200 capitalize flex-1 truncate"
+                                                x-text="item.class"></span>
+                                            <span class="text-sm font-semibold text-blue-400 tabular-nums"
+                                                x-text="`${formatConfidence(item.probability)}%`"></span>
+                                        </div>
+                                        <div class="ml-7">
+                                            <div class="h-1.5 bg-slate-700 rounded-full overflow-hidden mt-1.5">
+                                                <div class="progress-fill"
+                                                    :style="getConfidenceFillStyle(item.probability)"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+
+                    </div>
+                </template>
+
+                <!-- SEGMENTATION PANEL -->
+                <template x-if="analysisResult && analysisResult.segmentation">
+                    <div class="bg-slate-900 border border-slate-700/60 rounded-2xl overflow-hidden">
+                        <div class="p-5 border-b border-slate-800">
+                            <h3 class="text-lg font-semibold tracking-tight text-slate-50">Tumor Segmentation</h3>
+                            <div class="flex items-center gap-3 mt-2">
+                                <p class="text-sm text-slate-400">
+                                    Coverage: <span class="font-semibold text-blue-400"
+                                        x-text="`${formatCoverage(analysisResult.segmentation.tumor_coverage)}%`"></span>
+                                    of image area
+                                </p>
+                            </div>
+                            <div class="mt-3">
+                                <div class="h-1 bg-slate-700 rounded-full overflow-hidden">
+                                    <div class="tumor-coverage-fill bg-blue-500"
+                                        :style="getTumorCoverageFillStyle(analysisResult.segmentation.tumor_coverage)">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Image Display -->
+                        <div class="relative bg-black/60 flex items-center justify-center p-3" style="height: 380px;">
+                            <img :src="apiFileUrl(analysisResult.original_url)" alt="Original X-ray"
+                                class="absolute inset-0 z-0 w-full h-full object-contain p-4" />
+                            <template x-if="segViewMode === 'overlay'">
+                                <img :src="getSegOverlaySrc(analysisResult.segmentation)" alt="Overlay"
+                                    class="absolute inset-0 z-20 w-full h-full object-contain p-4 pointer-events-none"
+                                    :style="getOverlayStyle(segOpacity)" />
+                            </template>
+                            <template x-if="segViewMode === 'mask'">
+                                <img :src="getSegMaskSrc(analysisResult.segmentation)" alt="Mask"
+                                    class="absolute inset-0 z-20 w-full h-full object-contain p-4 pointer-events-none" />
+                            </template>
+                            <template x-if="segViewMode === 'gradcam'">
+                                <img :src="getSegGradcamSrc(analysisResult.segmentation)" alt="Grad-CAM"
+                                    class="absolute inset-0 z-20 w-full h-full object-contain p-4 pointer-events-none"
+                                    style="opacity: 1;" />
+                            </template>
+                        </div>
+
+                        <!-- Controls -->
+                        <div class="p-5 space-y-4 border-t border-slate-800">
+                            <!-- View Tabs -->
+                            <div>
+                                <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3 mt-1">
+                                    Visualization Mode</p>
+                                <div class="flex gap-2 bg-slate-800 rounded-lg p-1">
+                                    <button @click="segViewMode = 'overlay'"
+                                        :class="segViewMode === 'overlay' ? 'bg-blue-600 text-white font-medium' : 'text-slate-400 hover:text-slate-200'"
+                                        class="flex-1 h-8 flex items-center justify-center text-xs font-medium rounded transition-all duration-150">
+                                        Overlay
+                                    </button>
+                                    <button @click="segViewMode = 'mask'"
+                                        :class="segViewMode === 'mask' ? 'bg-blue-600 text-white font-medium' : 'text-slate-400 hover:text-slate-200'"
+                                        class="flex-1 h-8 flex items-center justify-center text-xs font-medium rounded transition-all duration-150">
+                                        Mask
+                                    </button>
+                                    <button @click="segViewMode = 'gradcam'"
+                                        :class="segViewMode === 'gradcam' ? 'bg-blue-600 text-white font-medium' : 'text-slate-400 hover:text-slate-200'"
+                                        class="flex-1 h-8 flex items-center justify-center text-xs font-medium rounded transition-all duration-150">
+                                        Grad-CAM
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Opacity Slider (overlay only) -->
+                            <template x-if="segViewMode === 'overlay'">
+                                <div>
+                                    <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3 mt-1">
+                                        Overlay Opacity</p>
+                                    <div class="flex items-center gap-3">
+                                        <span class="text-xs font-medium text-slate-500 w-6 text-center">0%</span>
+                                        <input type="range" x-model.number="segOpacity"
+                                            @input="segOpacity = clampNumber(parseFloat($event.target.value), 0, 1)"
+                                            min="0" max="1" step="0.01"
+                                            class="flex-1 h-2 bg-slate-700 rounded-full appearance-none cursor-pointer accent-blue-500" />
+                                        <span class="text-xs font-semibold text-slate-300 w-10 text-right"
+                                            x-text="`${Math.round(segOpacity * 100)}%`"></span>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+
+                <!-- If missing analysis, show button -->
+                <template x-if="analysisResult && !analysisResult.classification && !analysisResult.segmentation">
+                    <div class="col-span-full text-center py-12">
+                        <p class="text-slate-400 mb-4">No analysis available. Please run inference.</p>
+                    </div>
+                </template>
+
+                <!-- If classification missing and we have segmentation -->
+                <template x-if="analysisResult && !analysisResult.classification && analysisResult.segmentation">
+                    <div class="bg-slate-900 border border-slate-700/60 rounded-2xl overflow-hidden">
+                        <div class="p-5 text-center py-12">
+                            <p class="text-slate-400 mb-4">Classification analysis not run</p>
+                            <button @click="runMissingAnalysis('classification')" :disabled="loading"
+                                class="button-primary" x-text="loading ? 'Running...' : 'Run Classification'"></button>
+                        </div>
+                    </div>
+                </template>
+
+                <!-- If segmentation missing and we have classification -->
+                <template x-if="analysisResult && analysisResult.classification && !analysisResult.segmentation">
+                    <div class="bg-slate-900 border border-slate-700/60 rounded-2xl overflow-hidden">
+                        <div class="p-5 text-center py-12">
+                            <p class="text-slate-400 mb-4">Segmentation analysis not run</p>
+                            <button @click="runMissingAnalysis('segmentation')" :disabled="loading"
+                                class="button-primary" x-text="loading ? 'Running...' : 'Run Segmentation'"></button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+
+        <!-- CHAT PAGE -->
+        <div x-show="step === 'chat'" class="w-full max-w-2xl">
+            <div
+                class="rounded-2xl border border-slate-700 overflow-hidden bg-slate-900 flex flex-col h-screen max-h-[600px]">
+                <!-- Header -->
+                <div class="px-5 py-4 border-b border-slate-700 bg-slate-800">
+                    <h3 class="text-lg font-semibold text-slate-50 flex items-center gap-2">
+                        <div
+                            class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center">
+                            <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M8 12h.01M12 12h.01M16 12h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                            </svg>
+                        </div>
+                        AI Medical Assistant
+                    </h3>
+                    <p class="text-xs text-slate-500 mt-1">Ask questions about the analysis results</p>
+                </div>
+
+                <!-- Messages -->
+                <div x-ref="chatMessages" class="flex-1 overflow-y-auto p-5 space-y-4">
+
+                    <template x-for="(msg, index) in chatHistory" :key="index">
+                        <div :class="msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'">
+                            <div :class="msg.role === 'user'
+                                    ? 'max-w-xs bg-blue-600 rounded-lg px-4 py-2 text-sm text-white'
+                                    : 'max-w-xs bg-slate-700 rounded-lg px-4 py-2 text-sm text-slate-100'"
+                                x-html="markdownToHtml(msg.content)">
+                            </div>
+                        </div>
+                    </template>
+
+                    <template x-if="loading">
+                        <div class="flex justify-start">
+                            <div class="bg-slate-700 rounded-lg px-4 py-2 flex gap-1">
+                                <div class="w-2 h-2 bg-slate-400 rounded-full animate-bounce"></div>
+                                <div class="w-2 h-2 bg-slate-400 rounded-full animate-bounce"
+                                    style="animation-delay:0.15s"></div>
+                                <div class="w-2 h-2 bg-slate-400 rounded-full animate-bounce"
+                                    style="animation-delay:0.3s"></div>
+                            </div>
+                        </div>
+                    </template>
+
+                </div>
+
+                <!-- Quick Suggestions -->
+                <template x-if="chatHistory.length === 0 && !loading">
+                    <div class="px-5 pb-4 grid grid-cols-2 gap-2">
+                        <button @click="chatInput = 'What type of tumor is this?'; sendChatMessage()"
+                            class="text-xs px-3 py-2 rounded-lg bg-slate-700 text-slate-300 hover:bg-slate-600 transition-all">What
+                            type of tumor?</button>
+                        <button @click="chatInput = 'Is it malignant or benign?'; sendChatMessage()"
+                            class="text-xs px-3 py-2 rounded-lg bg-slate-700 text-slate-300 hover:bg-slate-600 transition-all">Malignant
+                            or benign?</button>
+                        <button @click="chatInput = 'What does the segmentation show?'; sendChatMessage()"
+                            class="text-xs px-3 py-2 rounded-lg bg-slate-700 text-slate-300 hover:bg-slate-600 transition-all">Segmentation
+                            show?</button>
+                        <button @click="chatInput = 'What are the recommendations?'; sendChatMessage()"
+                            class="text-xs px-3 py-2 rounded-lg bg-slate-700 text-slate-300 hover:bg-slate-600 transition-all">Recommendations?</button>
+                    </div>
+                </template>
+
+                <!-- Input -->
+                <div class="px-5 py-4 border-t border-slate-700 bg-slate-800">
+                    <div class="flex gap-2">
+                        <input type="text" x-model="chatInput" @keydown.enter="sendChatMessage()"
+                            placeholder="Ask about the analysis..." :disabled="loading"
+                            class="flex-1 px-4 py-2 rounded-lg text-sm" />
+                        <button @click="sendChatMessage()" :disabled="!chatInput.trim() || loading"
+                            class="button-primary py-2 px-4">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+
+        </div>
+
+        <!-- REPORT PAGE -->
+        <div x-show="step === 'report'"
+            class="w-full max-w-4xl max-h-[80vh] overflow-auto rounded-2xl border border-slate-700 bg-slate-900 p-8">
+
+            <!-- Report Header with Back Button -->
+            <div class="mb-6 pb-4 border-b border-slate-700 flex items-center justify-between">
+                <h2 class="text-2xl font-bold text-white">Medical Report</h2>
+                <button @click="step = 'analysis'" class="text-slate-400 hover:text-slate-200 transition-colors">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12">
+                        </path>
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Loading State -->
+            <template x-if="loading && !report">
+                <div class="text-center py-12">
+                    <div class="inline-block">
+                        <div class="w-8 h-8 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin">
+                        </div>
+                    </div>
+                    <p class="mt-4 text-slate-300">Generating your medical report...</p>
+                </div>
+            </template>
+
+            <!-- Error State -->
+            <template x-if="error">
+                <div class="p-4 rounded-lg bg-red-900/20 border border-red-700/50">
+                    <p class="text-red-300 font-semibold">Error generating report</p>
+                    <p class="text-red-200 text-sm mt-1" x-text="error"></p>
+                    <button @click="showPatientModal = true"
+                        class="mt-4 px-4 py-2 rounded-lg bg-red-700 hover:bg-red-600 text-white text-sm transition-colors">
+                        Try Again
+                    </button>
+                </div>
+            </template>
+
+            <!-- Report Content -->
+            <template x-if="report && !loading">
+                <div class="prose prose-invert max-w-none text-sm" x-html="markdownToHtml(report)"></div>
+            </template>
+
+            <!-- Download PDF -->
+            <template x-if="pdfUrl">
+                <div class="mt-8 pt-6 border-t border-slate-700 flex items-center gap-4">
+                    <a :href="apiFileUrl(pdfUrl)" download
+                        class="flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-500 transition-all">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                        </svg>
+                        Download PDF Report
+                    </a>
+                    <p class="text-xs text-slate-400">PDF file with embedded images ready to download</p>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <!-- PATIENT INFO MODAL -->
+    <div id="patient-modal" style="display: none;">
+        <div class="modal-backdrop" onclick="window.toggleModal(false)"></div>
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="p-6 border-b border-slate-700 flex items-center justify-between">
+                    <h2 class="text-lg font-semibold text-white">Patient Information</h2>
+                    <button onclick="window.toggleModal(false)" class="text-slate-400 hover:text-slate-200">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M6 18L18 6M6 6l12 12"></path>
+                        </svg>
+                    </button>
+                </div>
+
+                <form onsubmit="event.preventDefault(); window.generateReportVanilla();" class="p-6 space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-slate-300 mb-2">Case ID</label>
+                        <input type="text" id="caseId" placeholder="e.g., CASE-2026-001"
+                            class="w-full px-4 py-2 rounded-lg bg-slate-800 border border-slate-700 text-white placeholder-slate-500" />
+                    </div>
+
+                    <div>
+                        <label class="block text-sm font-medium text-slate-300 mb-2">Patient Name</label>
+                        <input type="text" id="patientName" placeholder="e.g., John Doe"
+                            class="w-full px-4 py-2 rounded-lg bg-slate-800 border border-slate-700 text-white placeholder-slate-500" />
+                    </div>
+
+                    <div>
+                        <label class="block text-sm font-medium text-slate-300 mb-2">Age</label>
+                        <input type="number" id="patientAge" placeholder="e.g., 45" min="0" max="150"
+                            class="w-full px-4 py-2 rounded-lg bg-slate-800 border border-slate-700 text-white placeholder-slate-500" />
+                    </div>
+
+                    <div>
+                        <label class="block text-sm font-medium text-slate-300 mb-2">Clinical Indication</label>
+                        <textarea id="clinicalIndication" placeholder="e.g., Suspected bone tumor" rows="3"
+                            class="w-full px-4 py-2 rounded-lg bg-slate-800 border border-slate-700 text-white placeholder-slate-500"></textarea>
+                    </div>
+
+                    <div class="flex gap-3 pt-4">
+                        <button onclick="window.toggleModal(false)" type="button"
+                            class="flex-1 button-secondary">Cancel</button>
+                        <button type="submit" class="flex-1 button-primary">Generate Report</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- REPORT DISPLAY AREA (vanilla JS) -->
+    <div id="report-display"
+        style="display: none; margin: 2rem; padding: 2rem; background: #1e293b; border: 1px solid #334155; border-radius: 0.75rem;">
+        <!-- Report will be inserted here -->
+    </div>
+
+    <!-- Fallback: If Alpine.js fails to load from CDN, retry after delay -->
+    <script>
+        // After 12 seconds, check if Alpine loaded
+        setTimeout(() => {
+            if (!window.Alpine) {
+                console.error('❌ Alpine.js CDN FAILED - attempting retry...');
+
+                // Remove the old script tag
+                const oldScript = document.querySelector('script[src*="alpinejs@3.13"]');
+                if (oldScript) {
+                    oldScript.remove();
+                }
+
+                // Create new script tag with retry
+                const script = document.createElement('script');
+                script.src = 'https://cdn.jsdelivr.net/npm/alpinejs@3.13.x/dist/cdn.min.js';
+                script.defer = true;
+                script.onerror = () => {
+                    console.error('❌ Alpine.js CDN still failing! Try alternative CDN...');
+                    // Fallback to unpkg
+                    const fallback = document.createElement('script');
+                    fallback.src = 'https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js';
+                    fallback.defer = true;
+                    document.head.appendChild(fallback);
+                };
+                script.onload = () => {
+                    console.log('✅ Alpine.js loaded on retry!');
+                };
+                document.head.appendChild(script);
+            }
+        }, 12000);
+    </script>
+</body>
+
+</html>
