@@ -48,6 +48,10 @@ build/
 .env.*.local
 .env.production.local
 
+# ML Models (too large for git)
+models/
+*.onnx
+
 # IDE & Editor
 .vscode/
 .idea/
@@ -74,7 +78,7 @@ uploads/results/*
 uploads/reports/*
 btxrd-backend/uploads/results/*
 btxrd-backend/uploads/reports/*
-
+models/
 # Optional model cache/artifacts
 *.onnx.cache
 *.model.cache
