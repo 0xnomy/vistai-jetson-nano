@@ -34,7 +34,6 @@ const CONFIG = {
 
     // Groq API Configuration
     // Set via environment variable or backend endpoint
-    GROQ_API_KEY: process.env.GROQ_API_KEY || '', // Set in .env file (fallback if backend down)
     GROQ_CONFIG_ENDPOINT: '/api/groq-config', // Endpoint to fetch API key from server
 
     // Upload settings
